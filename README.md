@@ -24,18 +24,20 @@ Configuration complète et automatisée pour transformer **PyCharm** (Windows) e
 2. Colle l'intégralité du bloc ci-dessous et appuie sur **`Entrée`** :
 
 ```powershell
+& {
 Get-Process -Name "pycharm*" -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 
 $jetbrainsDir = "$env:APPDATA\JetBrains"
-$folders = Get-ChildItem -Path$jetbrainsDir -Directory -Filter "PyCharm*" -ErrorAction SilentlyContinue
+$folders = Get-ChildItem -Path $jetbrainsDir -Directory -Filter "PyCharm*" -ErrorAction SilentlyContinue
 
 if (-not $folders) {
     Write-Host "Erreur : Aucun dossier PyCharm trouve dans $jetbrainsDir" -ForegroundColor Red
-    exit 1
+    return
 }
 
-$utf8NoBom = New-Object System.Text.UTF8Encoding $false$ramGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+$utf8NoBom = New-Object System.Text.UTF8Encoding $false
+$ramGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
 $xmx = if ($ramGB -ge 12) { "4096m" } else { "2560m" }
 
 $vmOptions = @"
@@ -181,65 +183,95 @@ function Set-JetBrainsOption {
         [string]$OptionName,
         [string]$OptionValue
     )
-    [xml]$doc =$null
+    [xml]$doc = $null
     if (Test-Path $FilePath) {
         try {
-            $doc = [xml](Get-Content -Path$FilePath -Raw -Encoding UTF8)
+            $doc = [xml](Get-Content -Path $FilePath -Raw -Encoding UTF8)
         } catch {
-            $doc =$null
+            $doc = $null
         }
     }
-    if (-not $doc -or -not $doc.application) {$doc = [xml]"<application></application>"
+    if (-not $doc -or -not $doc.DocumentElement -or $doc.DocumentElement.Name -ne "application") {
+        $doc = [xml]"<application></application>"
     }
-    $comp =$doc.application.component | Where-Object { $_.name -eq$ComponentName } | Select-Object -First 1
+    $comp = $doc.DocumentElement.SelectNodes("component") | Where-Object { $_.GetAttribute("name") -eq $ComponentName } | Select-Object -First 1
     if (-not $comp) {
-        $comp =$doc.CreateElement("component")
+        $comp = $doc.CreateElement("component")
         $comp.SetAttribute("name", $ComponentName)
-        $doc.application.AppendChild($comp) | Out-Null
+        $doc.DocumentElement.AppendChild($comp) | Out-Null
     }
-    $opt =$comp.option | Where-Object { $_.name -eq$OptionName } | Select-Object -First 1
+    $opt = $comp.SelectNodes("option") | Where-Object { $_.GetAttribute("name") -eq $OptionName } | Select-Object -First 1
     if ($opt) {
         $opt.SetAttribute("value", $OptionValue)
     } else {
-        $opt =$doc.CreateElement("option")
+        $opt = $doc.CreateElement("option")
         $opt.SetAttribute("name", $OptionName)
         $opt.SetAttribute("value", $OptionValue)
         $comp.AppendChild($opt) | Out-Null
     }
     $settings = New-Object System.Xml.XmlWriterSettings
-    $settings.Indent =$true
-    $settings.Encoding =$utf8NoBom
-    $writer = [System.Xml.XmlWriter]::Create($FilePath, $settings)$doc.Save($writer)$writer.Close()
+    $settings.Indent = $true
+    $settings.Encoding = $utf8NoBom
+    $writer = [System.Xml.XmlWriter]::Create($FilePath, $settings)
+    try { $doc.Save($writer) } finally { $writer.Close() }
 }
 
-foreach ($dir in$folders) {
-    $keymapsDir = Join-Path$dir.FullName "keymaps"
-    $optionsDir = Join-Path$dir.FullName "options"
+foreach ($dir in $folders) {
+    $keymapsDir = Join-Path $dir.FullName "keymaps"
+    $optionsDir = Join-Path $dir.FullName "options"
     New-Item -ItemType Directory -Path $keymapsDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $optionsDir -Force | Out-Null
+    # PyCharm range le choix du keymap dans un sous-dossier propre a l'OS.
+    $keymapChoiceDir = Join-Path $optionsDir "windows"
+    New-Item -ItemType Directory -Path $keymapChoiceDir -Force | Out-Null
 
-    [System.IO.File]::WriteAllText((Join-Path $keymapsDir "Visual Studio copy.xml"), $keymapXml,$utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $optionsDir "keymap.xml"), $activeKeymapXml,$utf8NoBom)
-    [System.IO.File]::WriteAllText((Join-Path $dir.FullName "pycharm64.exe.vmoptions"), $vmOptions,$utf8NoBom)
+    # Copie de l'existant au premier passage seulement : relancer le script
+    # ne doit ni ecraser ces copies, ni copier ses propres fichiers.
+    $marker = Join-Path $dir.FullName "setup-kit.applique"
+    $toBackup = @(
+        (Join-Path $keymapsDir "Visual Studio copy.xml"),
+        (Join-Path $keymapChoiceDir "keymap.xml"),
+        (Join-Path $dir.FullName "pycharm64.exe.vmoptions"),
+        (Join-Path $dir.FullName "disabled_plugins.txt"),
+        (Join-Path $optionsDir "terminal.xml"),
+        (Join-Path $optionsDir "ui.lnf.xml"),
+        (Join-Path $optionsDir "editor.xml")
+    )
+    if (-not (Test-Path $marker)) {
+        foreach ($file in $toBackup) {
+            if (Test-Path $file) { Copy-Item -Path $file -Destination "$file.avant-setup" -Force }
+        }
+        New-Item -ItemType File -Path $marker | Out-Null
+    }
 
-    $disabledFile = Join-Path$dir.FullName "disabled_plugins.txt"
-    $existingDisabled = if (Test-Path $disabledFile) { Get-Content$disabledFile } else { @() }
-    $mergedDisabled = ($existingDisabled + $bloatPlugins) \vert{} Where-Object {$_ -ne "" } | Select-Object -Unique
-    [System.IO.File]::WriteAllLines($disabledFile, $mergedDisabled,$utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $keymapsDir "Visual Studio copy.xml"), $keymapXml, $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $keymapChoiceDir "keymap.xml"), $activeKeymapXml, $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $dir.FullName "pycharm64.exe.vmoptions"), $vmOptions, $utf8NoBom)
+
+    $disabledFile = Join-Path $dir.FullName "disabled_plugins.txt"
+    $existingDisabled = @(if (Test-Path $disabledFile) { Get-Content $disabledFile })
+    $mergedDisabled = @($existingDisabled + $bloatPlugins) | Where-Object { $_ -ne "" } | Select-Object -Unique
+    [System.IO.File]::WriteAllLines($disabledFile, [string[]]$mergedDisabled, $utf8NoBom)
 
     Set-JetBrainsOption -FilePath (Join-Path $optionsDir "terminal.xml") -ComponentName "TerminalOptionsProvider" -OptionName "myOverrideIdeShortcuts" -OptionValue "false"
-    Set-JetBrainsOption -FilePath (Join-Path $optionsDir "ui.lnf.xml") -ComponentName "UISettings" -OptionName "COMPACT_MODE" -OptionValue "true"
+    Set-JetBrainsOption -FilePath (Join-Path $optionsDir "ui.lnf.xml") -ComponentName "UISettings" -OptionName "UI_DENSITY" -OptionValue "COMPACT"
     Set-JetBrainsOption -FilePath (Join-Path $optionsDir "ui.lnf.xml") -ComponentName "UISettings" -OptionName "SHOW_NAVIGATION_BAR" -OptionValue "false"
     Set-JetBrainsOption -FilePath (Join-Path $optionsDir "ui.lnf.xml") -ComponentName "UISettings" -OptionName "EDITOR_TAB_LIMIT" -OptionValue "15"
     Set-JetBrainsOption -FilePath (Join-Path $optionsDir "editor.xml") -ComponentName "EditorSettings" -OptionName "IS_WHEEL_FONTCHANGE_ENABLED" -OptionValue "true"
     Set-JetBrainsOption -FilePath (Join-Path $optionsDir "editor.xml") -ComponentName "EditorSettings" -OptionName "SHOW_STICKY_LINES" -OptionValue "true"
-    Set-JetBrainsOption -FilePath (Join-Path $optionsDir "editor.xml") -ComponentName "EditorSettings" -OptionName "OPEN_IN_PREVIEW_TAB_IF_POSSIBLE" -OptionValue "true"
+    Set-JetBrainsOption -FilePath (Join-Path $optionsDir "ui.lnf.xml") -ComponentName "UISettings" -OptionName "OPEN_IN_PREVIEW_TAB_IF_POSSIBLE" -OptionValue "true"
 
-    Write-Host "[OK] Profil VS Code applique dans : $($dir.Name) (RAM max :$xmx)" -ForegroundColor Green
+    Write-Host "[OK] Profil VS Code applique dans : $($dir.Name) (RAM max : $xmx)" -ForegroundColor Green
 }
 
 Write-Host "`nTermine ! Relance PyCharm." -ForegroundColor Cyan
+}
 ```
+
+Le bloc est entouré de `& { ... }` pour que PowerShell l'exécute d'un seul tenant : copie le en entier, première et dernière ligne comprises.
+
+* **PyCharm doit avoir été lancé au moins une fois** : c'est ce premier lancement qui crée le dossier de configuration que le script modifie.
+* **Revenir en arrière :** avant sa première modification, le script copie chaque fichier existant à côté de l'original avec l'extension `.avant-setup` (dans `%APPDATA%\JetBrains\PyCharm<version>`). Ferme PyCharm, supprime le fichier modifié et retire `.avant-setup` du nom de la copie.
+* **Notification `Cannot find parent keymap "Visual Studio"` :** le profil hérite du keymap *Visual Studio*, fourni par un plugin JetBrains. S'il manque, clique sur l'action d'installation proposée ou installe **Visual Studio Keymap** depuis **Plugins → Marketplace**, puis redémarre PyCharm.
 
 ---
 
