@@ -1,3 +1,5 @@
+# pycharm-setup-kit
+
 # PyCharm — Setup VS Code, Clavier AZERTY & Confort Débutant (Windows)
 
 Configuration complète et automatisée pour transformer **PyCharm** (Windows) en un environnement Python ergonomique, fluide et proche de **VS Code**, tout en conservant les outils visuels natifs de JetBrains adaptés aux débutants.
@@ -19,22 +21,40 @@ Configuration complète et automatisée pour transformer **PyCharm** (Windows) e
 > **Important :** lance ce script depuis un terminal Windows indépendant et **jamais** depuis le terminal intégré de PyCharm (la fermeture automatique de `pycharm64.exe` interromprait l'exécution du script).
 
 1. Appuie sur **`Win + X`** et clique sur **Terminal** (ou **Windows PowerShell**).
-2. Télécharge [`setup-pycharm.ps1`](./setup-pycharm.ps1), puis dans le dossier du fichier :
+2. Télécharge [`setup-pycharm.ps1`](./setup-pycharm.ps1) et ouvre le pour lire ce qu'il fait :
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/ezbg/pycharm-setup-kit/main/setup-pycharm.ps1 -OutFile setup-pycharm.ps1
+notepad setup-pycharm.ps1
+```
+
+3. Lance le, dans le même terminal :
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
 .\setup-pycharm.ps1
 ```
 
-Ou directement en une ligne, sans rien télécharger :
+<details>
+<summary>Option : tout en une ligne</summary>
+
+Cette commande exécute directement du code téléchargé, sans te laisser le lire. À réserver aux cas où tu fais confiance à ce dépôt :
 
 ```powershell
 irm https://raw.githubusercontent.com/ezbg/pycharm-setup-kit/main/setup-pycharm.ps1 | iex
 ```
 
-> Ta configuration PyCharm actuelle est **sauvegardée** dans `%USERPROFILE%\pycharm-setup-kit-backup-<date>` avant toute modification. Pour revenir en arrière, recopie le dossier `PyCharm20xx.x` sauvegardé dans `%APPDATA%\JetBrains`.
->
-> Le script est rejouable sans risque : il met à jour les réglages au lieu de les dupliquer.
+</details>
+
+* **PyCharm doit avoir été lancé au moins une fois** : c'est ce premier lancement qui crée le dossier de configuration que le script modifie.
+* **Sauvegarde :** avant toute modification, le script copie les fichiers qu'il va changer dans `%USERPROFILE%\pycharm-setup-kit-backup-<date>`. Si la copie échoue, il s'arrête sans rien modifier. Tu peux le relancer : il met à jour les réglages sans les dupliquer. Chaque passage crée sa sauvegarde, la plus ancienne contient donc ta configuration d'origine.
+* **Revenir en arrière :** remplace `<date>` par celle du dossier voulu. Les fichiers sauvegardés sont remis en place, ceux que le script avait créés sont supprimés.
+
+  ```powershell
+  .\setup-pycharm.ps1 -Restaurer "$env:USERPROFILE\pycharm-setup-kit-backup-<date>"
+  ```
+
+* **Notification `Cannot find parent keymap "Visual Studio"` :** le profil hérite du keymap *Visual Studio*, fourni par un plugin JetBrains. S'il manque, clique sur l'action d'installation proposée ou installe **Visual Studio Keymap** depuis **Plugins → Marketplace**, puis redémarre PyCharm.
 
 ---
 
